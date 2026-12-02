@@ -6,3 +6,5 @@ __pycache__/
 .DS_Store
 chroma_db/
 repo-final/
+data/cajas_chicas.db
+data/checkpoints.sqlite

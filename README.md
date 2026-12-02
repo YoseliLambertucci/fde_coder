@@ -1,6 +1,6 @@
 # fde-caja-chica — Asistente de rendición de caja chica
 
-> **PE2:** motor LLM con validación (`src/motor.py`). **PE3:** RAG con permisos y búsqueda híbrida (`src/rag.py`, ver sección *PE3* más abajo).
+> **PE2:** motor LLM con validación (`src/motor.py`). **PE3:** RAG con permisos y búsqueda híbrida (`src/rag.py`). **PE4:** agente con LangGraph, servidor MCP y aprobación humana (`src/agente.py`). Ver las secciones *PE3* y *PE4* más abajo.
 
 Motor LLM (PE2): recibe el texto de un ticket/factura y el área del empleado, consulta a un modelo de lenguaje y devuelve una
 decisión (`aprobar` / `revision_humana` / `rechazar`) validada con Pydantic, junto con tokens, costo en USD y latencia en ms.
@@ -129,3 +129,67 @@ Causas y correcciones: (1) las filas de tabla se ingestaban sueltas, sin los nom
 `tests/test_permisos.py` verifica, para el rol **empleado** y el rol **tesoreria**, que: (1) un empleado no recibe nada restringido en los resultados (vectorial, BM25 e híbrida),
 (2) el prompt enviado al modelo no contiene texto restringido, (3) el filtro viaja dentro de la consulta a la base, (4) Tesorería sí lee lo restringido (control positivo),
 (5) un rol desconocido falla cerrado y (6) un documento sin permisos declarados no se ingesta.
+
+---
+
+# PE4 — Agente con LangGraph, MCP y aprobación humana
+
+## Piezas
+
+| Archivo | Qué es |
+|---|---|
+| `src/sistema_cliente.py` | Sistema del cliente **simulado** (SQLite con datos ficticios: cajas, tickets, usuarios, auditoría). En la PE5 se reemplaza por el legacy. |
+| `src/servidor_mcp.py` | Servidor MCP con 3 herramientas tipadas: `consultar_caja` y `consultar_tickets` (lectura) y `liberar_reintegro` (escritura). |
+| `src/mcp_cliente.py` | Cliente MCP que usa el agente. |
+| `src/probar_mcp.py` | Script cliente: lista las herramientas, llama a una y prueba la validación y el control de acceso. |
+| `src/agente.py` | El grafo de LangGraph (`decidir`, `ejecutar`, `pedir_aprobacion`, `ejecutar_escritura`, `rechazada`, `limite`, `sin_evidencia`, `responder`) y la terminal. |
+| `prompts/agente_sistema.txt`, `prompts/agente_usuario.txt` | Prompts del agente. |
+| `docs/grafo_agente.mmd` | Diagrama del grafo en Mermaid (`python src/agente.py grafo`). |
+| `tests/test_agente.py` | 25 tests: aprobación, rechazo, límite de pasos, persistencia, identidad, permisos, guardia de evidencia y consultas repetidas. |
+
+## Cómo se garantiza el control
+
+- **Aprobación humana:** la herramienta de escritura pausa el grafo con `interrupt`; mientras está pausado el sistema del cliente **no cambia** (lo verifica un test).
+- **Identidad:** quién consulta y quién aprueba lo completa el sistema, nunca el modelo (los parámetros extra que proponga el modelo se descartan).
+- **Permisos:** un empleado solo ve sus tickets; el saldo disponible es un dato de Tesorería; solo un usuario de Tesorería puede aprobar.
+- **Guardia de evidencia:** si el modelo quiere responder con datos (normativa, montos, tickets) sin haber consultado ninguna fuente, el sistema descarta esa respuesta y fuerza una búsqueda.
+- **Consultas repetidas:** una búsqueda idéntica se bloquea; a la segunda repetición el agente se detiene (`sin_evidencia`) y deriva a una persona en vez de gastar todos los pasos.
+- **Expansión de consultas:** las preguntas de frecuencia («¿cada cuánto…?») se amplían con vocabulario del dominio, porque la pregunta y la respuesta («una vez al mes») no comparten palabras.
+- **Bucle con límite:** `MAX_PASOS` (por defecto 6) o `--max-pasos N`. Al llegar al máximo el agente termina con un mensaje claro.
+- **Estado persistente:** las conversaciones se guardan en `data/checkpoints.sqlite`; se retoman con el mismo `--thread`.
+
+## Cómo correrlo
+
+```bash
+python tests/test_agente.py                 # tests (modelo simulado, sin gastar)
+python src/probar_mcp.py                    # prueba del servidor MCP
+python src/sistema_cliente.py               # (re)crea la base de ejemplo
+python src/agente.py iniciar --thread c1 --id EMP-102 --pregunta "..."
+python src/agente.py retomar --thread c1 --decision aprobar --aprobador EMP-900
+python src/agente.py continuar --thread c1 --pregunta "..."
+python src/agente.py estado --thread c1
+python src/agente.py auditoria
+python src/agente.py grafo
+```
+
+Usuarios de ejemplo: `EMP-101` y `EMP-102` (empleados), `EMP-900` y `EMP-901` (Tesorería, pueden aprobar).
+
+## Las 5 conversaciones de ejemplo
+
+```bash
+python src/sistema_cliente.py
+# 1) Consulta al sistema (MCP)
+python src/agente.py iniciar --thread c1-consulta --id EMP-102 --pregunta "¿Cuál es el valor máximo por pago de la caja de mi área y quién es la responsable?"
+# 2) Consulta a los documentos (RAG)
+python src/agente.py iniciar --thread c2-normativa --id EMP-101 --pregunta "¿Cada cuánto tengo que rendir mi caja chica y qué rubro uso para artículos de limpieza?"
+# 3) Acción aprobada (se retoma en OTRO comando con el mismo thread)
+python src/agente.py iniciar --thread c3-aprobada --id EMP-102 --pregunta "Quiero que se libere el reintegro de mi ticket T-1004"
+python src/agente.py estado --thread c3-aprobada
+python src/agente.py retomar --thread c3-aprobada --decision aprobar --aprobador EMP-900 --comentario "Comprobante verificado"
+python src/agente.py auditoria
+# 4) Acción rechazada
+python src/agente.py iniciar --thread c4-rechazada --id EMP-102 --pregunta "Liberá el reintegro de mi ticket T-1006"
+python src/agente.py retomar --thread c4-rechazada --decision rechazar --aprobador EMP-900 --comentario "Comercio observado: falta el comprobante original"
+# 5) Límite de pasos
+python src/agente.py iniciar --thread c5-limite --id EMP-900 --max-pasos 2 --pregunta "Compará el valor máximo por pago de las cajas de Sec. de Deportes, Sec. de Seguridad, Dir. de Cultura y Sec. de Gobierno"
+```

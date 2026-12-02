@@ -1,0 +1,7 @@
+Usuario que consulta: {id_empleado} (rol: {rol}, área: {area})
+Paso {paso} de un máximo de {max_pasos}.
+
+Conversación hasta ahora:
+{historial}
+
+Elegí la próxima acción.

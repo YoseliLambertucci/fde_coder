@@ -43,6 +43,7 @@ def D(accion, parametros=None, respuesta=None, razon="razón de la prueba"):
 def entorno():
     """Base temporal nueva para cada test."""
     carpeta = tempfile.mkdtemp()
+    os.environ["BACKEND_SISTEMA"] = "simulado"                       # PE5: estos tests usan el sistema simulado de la PE4
     os.environ["CAJAS_DB"] = str(Path(carpeta) / "cajas.db")
     sistema_cliente.crear_db()
     return carpeta

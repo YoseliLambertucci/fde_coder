@@ -8,3 +8,5 @@ chroma_db/
 repo-final/
 data/cajas_chicas.db
 data/checkpoints.sqlite
+data/webhook.db
+.pytest_cache/

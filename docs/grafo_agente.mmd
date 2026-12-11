@@ -12,6 +12,7 @@ graph TD;
 	rechazada(rechazada)
 	limite(limite)
 	sin_evidencia(sin_evidencia)
+	sistema_caido(sistema_caido)
 	responder(responder)
 	__end__([<p>__end__</p>]):::last
 	__start__ --> decidir;
@@ -21,15 +22,18 @@ graph TD;
 	ejecutar -. &nbsp;seguir&nbsp; .-> decidir;
 	ejecutar -. &nbsp;máximo de pasos&nbsp; .-> limite;
 	ejecutar -. &nbsp;sin evidencia&nbsp; .-> sin_evidencia;
+	ejecutar -. &nbsp;sistema caido&nbsp; .-> sistema_caido;
 	ejecutar_escritura -. &nbsp;seguir&nbsp; .-> decidir;
 	ejecutar_escritura -. &nbsp;máximo de pasos&nbsp; .-> limite;
 	ejecutar_escritura -. &nbsp;sin evidencia&nbsp; .-> sin_evidencia;
+	ejecutar_escritura -. &nbsp;sistema caido&nbsp; .-> sistema_caido;
 	pedir_aprobacion -. &nbsp;aprobada&nbsp; .-> ejecutar_escritura;
 	pedir_aprobacion -.-> rechazada;
 	limite --> __end__;
 	rechazada --> __end__;
 	responder --> __end__;
 	sin_evidencia --> __end__;
+	sistema_caido --> __end__;
 	classDef default fill:#f2f0ff,line-height:1.2
 	classDef first fill-opacity:0
 	classDef last fill:#bfb6fc

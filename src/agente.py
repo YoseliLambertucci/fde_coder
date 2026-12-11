@@ -10,6 +10,7 @@ Es un GRAFO de LangGraph: cada "nodo" es un paso y las "aristas" dicen a qué pa
     pedir_aprobacion --> rechazada             (una persona rechazó: no se ejecuta nada)
     ejecutar / ejecutar_escritura --> limite   (se alcanzó el máximo de pasos)
     ejecutar --> sin_evidencia                 (repitió la misma consulta: se detiene y deriva a una persona)
+    ejecutar / ejecutar_escritura --> sistema_caido   (el sistema contable no responde: se avisa al usuario)
 
 Uso (ver el README):
     python src/agente.py iniciar --thread demo1 --id EMP-102 --pregunta "..."
@@ -203,6 +204,16 @@ def _repeticiones_en_el_turno(mensajes: list) -> int:
     return sum(1 for m in mensajes[ultimo_usuario + 1:] if m["rol"] == "herramienta" and "CONSULTA_REPETIDA" in m["contenido"])
 
 
+def _sistema_caido(mensajes: list):
+    """Si el último resultado de herramienta fue 'SISTEMA_NO_DISPONIBLE', devuelve ese resultado; si no, None."""
+    if mensajes and mensajes[-1]["rol"] == "herramienta" and "SISTEMA_NO_DISPONIBLE" in mensajes[-1]["contenido"]:
+        try:
+            return {"herramienta": mensajes[-1]["herramienta"], **json.loads(mensajes[-1]["contenido"])}
+        except json.JSONDecodeError:
+            return {"herramienta": mensajes[-1]["herramienta"]}
+    return None
+
+
 def _ya_se_ejecuto(mensajes: list, accion: str, params: dict) -> bool:
     """¿Ya se ejecutó exactamente esta herramienta con estos parámetros desde el último mensaje del usuario?"""
     ultimo_usuario = max((i for i, m in enumerate(mensajes) if m["rol"] == "usuario"), default=-1)
@@ -363,6 +374,20 @@ def construir_grafo(checkpointer, coleccion=None, cliente_mcp=None):
         return {"respuesta_final": texto, "estado_final": "sin_evidencia", "mensajes": [{"rol": "agente", "contenido": texto}],
                 "pendiente_aprobacion": None, "traza": ["SIN EVIDENCIA: se detuvo y derivó a una persona"]}
 
+    # ----- Nodo: SISTEMA CAÍDO (el sistema contable no respondió tras los reintentos) -------------------------
+    def nodo_sistema_caido(estado: Estado) -> dict:
+        caido = _sistema_caido(estado["mensajes"]) or {}
+        veces = caido.get("intentos", "varias")
+        if caido.get("herramienta") == "liberar_reintegro":          # escritura: no se sabe si llegó a ejecutarse
+            texto = (f"No pude completar la acción: el sistema contable no respondió (lo intenté {veces} veces) y no recibí "
+                     f"confirmación de que el reintegro se haya registrado. Verificá el estado del ticket antes de volver a intentarlo.")
+        else:
+            texto = (f"No pude completar la consulta: el sistema contable no responde en este momento (lo intenté {veces} veces). "
+                     f"No se modificó nada. Probá de nuevo en unos minutos.")
+        _imprimir("[SISTEMA CAÍDO] el sistema contable no respondió tras los reintentos: se le avisa al usuario.")
+        return {"respuesta_final": texto, "estado_final": "sistema_caido", "mensajes": [{"rol": "agente", "contenido": texto}],
+                "pendiente_aprobacion": None, "aprobacion": None, "traza": ["SISTEMA CAÍDO: se informó al usuario"]}
+
     # ----- Nodo: RESPONDER -----------------------------------------------------------------------
     def nodo_responder(estado: Estado) -> dict:
         texto = estado["decision"]["respuesta"]
@@ -379,6 +404,8 @@ def construir_grafo(checkpointer, coleccion=None, cliente_mcp=None):
         return "lectura"
 
     def ruta_despues_de_ejecutar(estado: Estado) -> str:
+        if _sistema_caido(estado["mensajes"]):                       # el sistema contable no responde: se corta y se avisa
+            return "sistema caido"
         # Si el agente se trabó repitiendo la misma consulta, no se gastan más pasos: se detiene.
         if _repeticiones_en_el_turno(estado["mensajes"]) >= 2:
             return "sin evidencia"
@@ -397,19 +424,21 @@ def construir_grafo(checkpointer, coleccion=None, cliente_mcp=None):
     g.add_node("rechazada", nodo_rechazada)
     g.add_node("limite", nodo_limite)
     g.add_node("sin_evidencia", nodo_sin_evidencia)
+    g.add_node("sistema_caido", nodo_sistema_caido)
     g.add_node("responder", nodo_responder)
 
     g.add_edge(START, "decidir")
     g.add_conditional_edges("decidir", ruta_despues_de_decidir,
                             {"responder": "responder", "lectura": "ejecutar", "escritura": "pedir_aprobacion"})
-    g.add_conditional_edges("ejecutar", ruta_despues_de_ejecutar, {"seguir": "decidir", "máximo de pasos": "limite", "sin evidencia": "sin_evidencia"})
+    g.add_conditional_edges("ejecutar", ruta_despues_de_ejecutar, {"seguir": "decidir", "máximo de pasos": "limite", "sin evidencia": "sin_evidencia", "sistema caido": "sistema_caido"})
     g.add_conditional_edges("pedir_aprobacion", ruta_despues_de_aprobar,
                             {"aprobada": "ejecutar_escritura", "rechazada": "rechazada"})
-    g.add_conditional_edges("ejecutar_escritura", ruta_despues_de_ejecutar, {"seguir": "decidir", "máximo de pasos": "limite", "sin evidencia": "sin_evidencia"})
+    g.add_conditional_edges("ejecutar_escritura", ruta_despues_de_ejecutar, {"seguir": "decidir", "máximo de pasos": "limite", "sin evidencia": "sin_evidencia", "sistema caido": "sistema_caido"})
     g.add_edge("responder", END)
     g.add_edge("rechazada", END)
     g.add_edge("limite", END)
     g.add_edge("sin_evidencia", END)
+    g.add_edge("sistema_caido", END)
     return g.compile(checkpointer=checkpointer)
 
 

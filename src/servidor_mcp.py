@@ -17,7 +17,14 @@ from typing import Annotated, Literal, Optional     # tipos con descripción
 from mcp.server.fastmcp import FastMCP              # librería oficial para armar servidores MCP
 from pydantic import Field                          # reglas de validación (igual que en PE2)
 
-import sistema_cliente as sistema                   # el sistema del cliente (simulado)
+import os                                       # para elegir el backend desde una variable de entorno
+
+# PE5: las herramientas ahora usan el ADAPTADOR del sistema legacy. El sistema simulado de la PE4 queda disponible
+# (BACKEND_SISTEMA=simulado) para los tests y como respaldo. El contrato de las herramientas NO cambia.
+if os.getenv("BACKEND_SISTEMA", "legacy") == "simulado":
+    import sistema_cliente as sistema               # sistema del cliente simulado (PE4)
+else:
+    import adaptador as sistema                     # adaptador del sistema legacy (PE5)
 
 mcp = FastMCP("cajas-chicas", log_level="WARNING")   # nombre del servidor (sin logs de cada pedido)
 

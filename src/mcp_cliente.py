@@ -23,7 +23,8 @@ class ClienteMCP:
 
     def _parametros(self) -> StdioServerParameters:
         """Cómo lanzar el servidor: con el mismo Python que está corriendo este programa."""
-        entorno = {k: v for k, v in os.environ.items() if k in ("CAJAS_DB",)}   # le pasamos la ruta de la base si está definida
+        claves = ("CAJAS_DB", "BACKEND_SISTEMA", "LEGACY_URL", "LEGACY_CLIENT_ID", "LEGACY_CLIENT_SECRET", "LEGACY_TIMEOUT", "LEGACY_REINTENTOS")
+        entorno = {k: v for k, v in os.environ.items() if k in claves}          # el servidor solo recibe lo que necesita
         return StdioServerParameters(command=sys.executable, args=[self.ruta_servidor], env=entorno or None)
 
     async def _con_sesion(self, trabajo):

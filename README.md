@@ -1,6 +1,6 @@
 # fde-caja-chica — Asistente de rendición de caja chica
 
-> **PE2:** motor LLM con validación (`src/motor.py`). **PE3:** RAG con permisos y búsqueda híbrida (`src/rag.py`). **PE4:** agente con LangGraph, servidor MCP y aprobación humana (`src/agente.py`). Ver las secciones *PE3* y *PE4* más abajo.
+> **PE2:** motor LLM con validación (`src/motor.py`). **PE3:** RAG con permisos y búsqueda híbrida (`src/rag.py`). **PE4:** agente con LangGraph, servidor MCP y aprobación humana (`src/agente.py`). **PE5:** integración con un sistema legacy, OAuth2 y webhook (`src/legacy_api.py`, `src/adaptador.py`, `src/webhook.py`). Ver las secciones *PE3*, *PE4* y *PE5* más abajo.
 
 Motor LLM (PE2): recibe el texto de un ticket/factura y el área del empleado, consulta a un modelo de lenguaje y devuelve una
 decisión (`aprobar` / `revision_humana` / `rechazar`) validada con Pydantic, junto con tokens, costo en USD y latencia en ms.
@@ -193,3 +193,41 @@ python src/agente.py retomar --thread c4-rechazada --decision rechazar --aprobad
 # 5) Límite de pasos
 python src/agente.py iniciar --thread c5-limite --id EMP-900 --max-pasos 2 --pregunta "Compará el valor máximo por pago de las cajas de Sec. de Deportes, Sec. de Seguridad, Dir. de Cultura y Sec. de Gobierno"
 ```
+
+---
+
+# PE5 — Integración con el sistema del cliente
+
+```
+WhatsApp --(firma HMAC)--> Webhook --> Cola --> Agente (PE4) --> Servidor MCP --> Adaptador --(OAuth2, scope mínimo)--> Legacy
+```
+
+| Archivo | Qué es |
+|---|---|
+| `src/legacy_api.py` | Sistema **legacy simulado** (FastAPI): datos sucios, `/token` OAuth2 con scopes `lectura`/`escritura`, límite de uso, idempotencia. El scope `administracion` existe pero **no se le concede** a la aplicación. |
+| `src/adaptador.py` | Limpia los datos sucios con Pydantic, pide tokens con el scope mínimo, reintenta con tope y expone las mismas funciones que la PE4. El servidor MCP lo usa **sin cambiar su contrato**. |
+| `src/webhook.py` | `POST /webhook`: verifica la firma HMAC, rechaza eventos de más de 5 minutos (401), ignora eventos repetidos, responde 200 rápido y procesa en una cola. |
+| `src/canal_whatsapp.py` | Formato de WhatsApp Business, envío de respuestas y conexión con el agente. |
+| `src/whatsapp_prueba.py` | Servidor de prueba que imita el envío de WhatsApp (no hace falta una cuenta real). |
+| `src/demo_integracion.py` | Demostración de punta a punta (levanta los servidores y manda eventos firmados). |
+| `src/ejemplo_dato_sucio.py` | Muestra un dato sucio antes y después del adaptador. |
+| `tests/test_integracion.py` | 76 tests con pytest. |
+
+## Cómo correrlo
+
+```bash
+pip install -r requirements.txt
+pytest tests/test_integracion.py -v          # tests (no necesitan clave ni internet)
+python src/ejemplo_dato_sucio.py             # dato sucio antes y después del adaptador
+python src/demo_integracion.py               # demostración completa (usa el modelo: necesita GROQ_API_KEY)
+```
+
+Para usar el agente por la terminal con el legacy, en una terminal aparte: `python src/legacy_api.py` (con `LEGACY_CLIENT_ID` y `LEGACY_CLIENT_SECRET` en el `.env`).
+Para seguir usando el sistema simulado de la PE4: `BACKEND_SISTEMA=simulado`.
+
+## Decisiones de seguridad
+
+- **Secretos** solo en el `.env` (nunca en el código ni en GitHub).
+- **Scopes mínimos:** las herramientas de lectura piden solo `lectura`; la de escritura pide `escritura` (con una `Idempotency-Key`, para que un reintento no ejecute dos veces).
+- **Webhook:** firma HMAC-SHA256 comparada en tiempo constante, ventana de 5 minutos, idempotencia por `event_id`, 200 inmediato y procesamiento en segundo plano.
+- **Sistema caído:** reintentos con tope y espera creciente; el agente le avisa al usuario que no pudo completar la acción y no afirma que algo se hizo.
